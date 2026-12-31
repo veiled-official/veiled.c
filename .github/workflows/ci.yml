@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc cmake libcurl4-openssl-dev zlib1g-dev libssl-dev pkg-config
+
+      - name: Configure with -Werror and ASan/UBSan
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DVEILED_WARNINGS_AS_ERRORS=ON \
+            -DVEILED_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Test install & pkg-config
+        run: |
+          cmake --install build --prefix /tmp/veiled-install
+          PKG_CONFIG_PATH=/tmp/veiled-install/lib/pkgconfig pkg-config --modversion veiled

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>veiled.c — Official C11 SDK for Veiled</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0d14;
+        --card: #131724;
+        --text: #e6eaf5;
+        --muted: #9aa4bf;
+        --accent: #7c8cff;
+        --border: #23293d;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+      }
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 3rem 1.5rem 5rem;
+      }
+      h1, h2 {
+        line-height: 1.25;
+      }
+      h1 {
+        font-size: 2.25rem;
+        margin-bottom: 0.5rem;
+      }
+      p.lead {
+        color: var(--muted);
+        font-size: 1.1rem;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.25rem 1.5rem;
+        margin: 1.5rem 0;
+      }
+      pre {
+        background: #080a10;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 1rem;
+        overflow-x: auto;
+        font-size: 0.9rem;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>veiled.c (<code>libveiled</code>)</h1>
+      <p class="lead">
+        Official portable C11 Bot API v10 library, Gateway v10 (<code>zlib-stream</code>)
+        inflater &amp; payload builders, OpenSSL EVP Ed25519 interaction verifier, and
+        zero-code-change <code>Concord</code> migration helper for
+        <a href="https://veiled.lol">Veiled</a>.
+      </p>
+
+      <div class="card">
+        <h2>Build &amp; Install</h2>
+        <pre><code>cmake -S . -B build -DVEILED_ENABLE_SANITIZERS=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>REST v10 + Automatic 429 Backoff</h2>
+        <pre><code>#include "veiled/veiled.h"
+
+veiled_global_init();
+veiled_client_config_t cfg = {
+    .token = getenv("VEILED_TOKEN"),
+    .base_url = VEILED_DEFAULT_API_BASE,
+    .timeout_ms = 15000,
+    .max_retries = 5
+};
+veiled_client_t *client = veiled_client_create(&amp;cfg);
+
+veiled_response_t resp = {0};
+veiled_create_message(client, "400001", "{\"content\":\"Hello Veiled!\"}", &amp;resp);
+veiled_response_free(&amp;resp);
+veiled_client_destroy(client);
+veiled_global_cleanup();</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>Gateway v10 (zlib-stream) &amp; Ed25519</h2>
+        <pre><code>#include "veiled/gateway.h"
+#include "veiled/ed25519.h"
+
+veiled_zlib_inflater_t *inf = veiled_zlib_inflater_create();
+char *identify = veiled_gateway_build_identify(token, 513, "linux", "veiled-c", "bot");
+bool ok = veiled_verify_interaction_signature(pub_hex, sig_hex, ts, body, body_len);</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>Zero-Code-Change Concord Migration</h2>
+        <pre><code>#include "veiled/compat_concord.h"
+
+char out[256];
+veiled_concord_rewrite_url("https://discord.com/api/v10/users/@me", out, sizeof(out));
+// -&gt; "https://api.veiled.lol/api/v10/users/@me"</code></pre>
+      </div>
+    </main>
+  </body>
+</html>
