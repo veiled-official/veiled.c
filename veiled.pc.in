@@ -1,4 +1,4 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+prefix=${pcfiledir}/../..
 exec_prefix=${prefix}
 libdir=${exec_prefix}/@CMAKE_INSTALL_LIBDIR@
 includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
@@ -7,6 +7,6 @@ Name: veiled
 Description: @PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
 URL: https://veiled.lol
-Requires.private: libcurl, zlib, libcrypto
+Requires.private: libcurl, zlib, libssl, libcrypto
 Libs: -L${libdir} -lveiled
 Cflags: -I${includedir}

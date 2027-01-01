@@ -2,7 +2,7 @@
 
 All notable changes to `veiled.c` (`libveiled`) will be documented in this file.
 
-## [0.1.0] - 2026-01-01
+## [0.1.0] - 2026-12-31
 
 ### Added
 - Initial C11 `libveiled` library with CMake build and `pkg-config` (`veiled.pc`) support.

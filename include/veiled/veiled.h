@@ -27,7 +27,8 @@ typedef enum veiled_error {
     VEILED_ERR_RATE_LIMITED = -5,
     VEILED_ERR_ZLIB = -6,
     VEILED_ERR_CRYPTO = -7,
-    VEILED_ERR_BUFFER_TOO_SMALL = -8
+    VEILED_ERR_BUFFER_TOO_SMALL = -8,
+    VEILED_ERR_UNSUPPORTED = -9
 } veiled_error_t;
 
 typedef struct veiled_client_config {
@@ -482,6 +483,27 @@ veiled_error_t veiled_delete_test_entitlement(
     const char *entitlement_id,
     veiled_response_t *out_resp
 );
+
+typedef enum veiled_ws_opcode {
+    VEILED_WS_OP_CONTINUATION = 0x0,
+    VEILED_WS_OP_TEXT = 0x1,
+    VEILED_WS_OP_BINARY = 0x2,
+    VEILED_WS_OP_CLOSE = 0x8,
+    VEILED_WS_OP_PING = 0x9,
+    VEILED_WS_OP_PONG = 0xA
+} veiled_ws_opcode_t;
+
+typedef struct veiled_ws veiled_ws_t;
+
+veiled_error_t veiled_ws_connect(const char *url, veiled_ws_t **out_ws);
+veiled_error_t veiled_ws_send_text(veiled_ws_t *ws, const char *text, size_t len);
+veiled_error_t veiled_ws_recv(
+    veiled_ws_t *ws,
+    veiled_ws_opcode_t *out_opcode,
+    uint8_t **out_payload,
+    size_t *out_len
+);
+void veiled_ws_close(veiled_ws_t *ws);
 
 #ifdef __cplusplus
 }
