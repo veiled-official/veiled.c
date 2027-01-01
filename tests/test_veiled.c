@@ -359,6 +359,13 @@ static void *mock_server_thread(void *arg) {
             resp_body = "{\"id\":\"950\",\"sku_id\":\"951\"}";
         } else if (strncmp(req, "PUT /api/v10/applications/10/guilds/100/commands/55/permissions ", 64) == 0) {
             resp_body = "{\"id\":\"55\",\"permissions\":[]}";
+        } else if (strncmp(req, "GET /api/v10/channels/bad-id ", 29) == 0) {
+            status = "400 Bad Request";
+            resp_body = "{\"code\":50035,\"message\":\"Invalid Form Body\"}";
+        } else if (strncmp(req, "GET /api/v10/guilds/4293 ", 25) == 0) {
+            status = "429 Too Many Requests";
+            extra_hdr = "Retry-After: 0.01\r\n";
+            resp_body = "{\"message\":\"You are being rate limited.\",\"retry_after\":0.01}";
         }
 
         char resp[2048];
@@ -408,7 +415,7 @@ static void test_rest_loopback_and_429_retry(void) {
     assert(getsockname(srv.listen_fd, (struct sockaddr *)&addr, &alen) == 0);
     srv.port = ntohs(addr.sin_port);
 
-    srv.expected_requests = 13;
+    srv.expected_requests = 15;
 
     pthread_t th;
     assert(pthread_create(&th, NULL, mock_server_thread, &srv) == 0);
@@ -490,11 +497,25 @@ static void test_rest_loopback_and_429_retry(void) {
     assert(resp.status_code == 200);
     veiled_response_free(&resp);
 
+    assert(veiled_get_channel(client, "bad-id", &resp) == VEILED_ERR_HTTP);
+    assert(resp.status_code == 400);
+    assert(resp.body != NULL && strstr(resp.body, "50035") != NULL);
+    veiled_response_free(&resp);
+
+    veiled_client_config_t no_retry_cfg = cfg;
+    no_retry_cfg.max_retries = -1;
+    veiled_client_t *no_retry_client = veiled_client_create(&no_retry_cfg);
+    assert(no_retry_client != NULL);
+    assert(veiled_get_guild(no_retry_client, "4293", &resp) == VEILED_ERR_RATE_LIMITED);
+    assert(resp.status_code == 429);
+    veiled_response_free(&resp);
+    veiled_client_destroy(no_retry_client);
+
     pthread_join(th, NULL);
     close(srv.listen_fd);
     veiled_client_destroy(client);
 
-    assert(srv.handled_requests == 13);
+    assert(srv.handled_requests == 15);
     assert(srv.rate_limit_hdr_hits == 2);
     assert(srv.rate_limit_json_hits == 2);
     assert(srv.saw_auth_header);
@@ -504,6 +525,283 @@ static void test_rest_loopback_and_429_retry(void) {
     printf("[PASS] test_rest_loopback_and_429_retry\n");
 }
 
+typedef struct mock_ws_server {
+    int listen_fd;
+    uint16_t port;
+    bool saw_identify;
+    bool saw_heartbeat;
+    bool saw_close;
+} mock_ws_server_t;
+
+static bool test_ws_send_frame(int fd, uint8_t opcode, const uint8_t *data, size_t len) {
+    uint8_t hdr[10];
+    size_t hlen = 0;
+    hdr[hlen++] = (uint8_t)(0x80u | (opcode & 0x0Fu));
+    if (len <= 125) {
+        hdr[hlen++] = (uint8_t)len;
+    } else if (len <= 65535) {
+        hdr[hlen++] = 126u;
+        hdr[hlen++] = (uint8_t)((len >> 8) & 0xFFu);
+        hdr[hlen++] = (uint8_t)(len & 0xFFu);
+    } else {
+        return false;
+    }
+    send_all(fd, (const char *)hdr, hlen);
+    if (len > 0) {
+        send_all(fd, (const char *)data, len);
+    }
+    return true;
+}
+
+static bool test_ws_recv_exact(int fd, uint8_t *dst, size_t len) {
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = recv(fd, dst + got, len - got, 0);
+        if (n <= 0) {
+            return false;
+        }
+        got += (size_t)n;
+    }
+    return true;
+}
+
+static bool test_ws_recv_client_frame(int fd, uint8_t *out_op, char *out_buf, size_t cap) {
+    uint8_t hdr[2];
+    if (!test_ws_recv_exact(fd, hdr, 2)) {
+        return false;
+    }
+    *out_op = (uint8_t)(hdr[0] & 0x0Fu);
+    bool masked = (hdr[1] & 0x80u) != 0;
+    uint64_t plen = (uint64_t)(hdr[1] & 0x7Fu);
+    if (plen == 126) {
+        uint8_t ext[2];
+        if (!test_ws_recv_exact(fd, ext, 2)) {
+            return false;
+        }
+        plen = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
+    }
+    uint8_t mask[4] = {0, 0, 0, 0};
+    if (masked && !test_ws_recv_exact(fd, mask, 4)) {
+        return false;
+    }
+    if (plen >= cap) {
+        return false;
+    }
+    if (plen > 0) {
+        if (!test_ws_recv_exact(fd, (uint8_t *)out_buf, (size_t)plen)) {
+            return false;
+        }
+        if (masked) {
+            for (size_t i = 0; i < (size_t)plen; i++) {
+                out_buf[i] = (char)((uint8_t)out_buf[i] ^ mask[i % 4]);
+            }
+        }
+    }
+    out_buf[plen] = '\0';
+    return true;
+}
+
+static void *mock_ws_server_thread(void *arg) {
+    mock_ws_server_t *srv = (mock_ws_server_t *)arg;
+    int cfd = accept(srv->listen_fd, NULL, NULL);
+    if (cfd < 0) {
+        return NULL;
+    }
+
+    char req[4096];
+    size_t used = 0;
+    memset(req, 0, sizeof(req));
+    while (used < sizeof(req) - 1 && !strstr(req, "\r\n\r\n")) {
+        ssize_t n = recv(cfd, req + used, sizeof(req) - 1 - used, 0);
+        if (n <= 0) {
+            close(cfd);
+            return NULL;
+        }
+        used += (size_t)n;
+        req[used] = '\0';
+    }
+
+    const char *kpos = strstr(req, "Sec-WebSocket-Key:");
+    assert(kpos != NULL);
+    kpos += strlen("Sec-WebSocket-Key:");
+    while (*kpos == ' ') {
+        kpos++;
+    }
+    const char *kend = strstr(kpos, "\r\n");
+    assert(kend != NULL);
+    char sec_key[128];
+    size_t klen = (size_t)(kend - kpos);
+    assert(klen < sizeof(sec_key));
+    memcpy(sec_key, kpos, klen);
+    sec_key[klen] = '\0';
+
+    char combined[256];
+    int clen = snprintf(
+        combined,
+        sizeof(combined),
+        "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+        sec_key
+    );
+    assert(clen > 0 && (size_t)clen < sizeof(combined));
+    uint8_t digest[20];
+    unsigned int dlen = 0;
+    assert(EVP_Digest(combined, (size_t)clen, digest, &dlen, EVP_sha1(), NULL) == 1);
+    char accept_b64[64];
+    int alen = EVP_EncodeBlock((unsigned char *)accept_b64, digest, (int)dlen);
+    assert(alen > 0);
+    accept_b64[alen] = '\0';
+
+    char resp[512];
+    int rlen = snprintf(
+        resp,
+        sizeof(resp),
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Accept: %s\r\n\r\n",
+        accept_b64
+    );
+    assert(rlen > 0 && (size_t)rlen < sizeof(resp));
+    send_all(cfd, resp, (size_t)rlen);
+
+    z_stream def;
+    memset(&def, 0, sizeof(def));
+    assert(deflateInit(&def, Z_DEFAULT_COMPRESSION) == Z_OK);
+
+    uint8_t comp[512];
+    size_t comp_len = deflate_sync_flush(
+        &def, "{\"op\":10,\"d\":{\"heartbeat_interval\":50}}", comp, sizeof(comp)
+    );
+    test_ws_send_frame(cfd, (uint8_t)VEILED_WS_OP_BINARY, comp, comp_len);
+
+    for (;;) {
+        uint8_t op = 0;
+        char body[1024];
+        if (!test_ws_recv_client_frame(cfd, &op, body, sizeof(body))) {
+            break;
+        }
+        if (op == VEILED_WS_OP_CLOSE) {
+            srv->saw_close = true;
+            break;
+        }
+        if (op == VEILED_WS_OP_TEXT) {
+            if (strstr(body, "\"op\":2") != NULL) {
+                srv->saw_identify = true;
+                comp_len = deflate_sync_flush(
+                    &def,
+                    "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sess-live-c\"}}",
+                    comp,
+                    sizeof(comp)
+                );
+                test_ws_send_frame(cfd, (uint8_t)VEILED_WS_OP_BINARY, comp, comp_len);
+            } else if (strstr(body, "\"op\":1") != NULL) {
+                srv->saw_heartbeat = true;
+                comp_len = deflate_sync_flush(&def, "{\"op\":11}", comp, sizeof(comp));
+                test_ws_send_frame(cfd, (uint8_t)VEILED_WS_OP_BINARY, comp, comp_len);
+            }
+        }
+    }
+
+    deflateEnd(&def);
+    close(cfd);
+    return NULL;
+}
+
+static void test_gateway_live_ws_loopback(void) {
+    veiled_ws_t *bad_ws = NULL;
+    assert(veiled_ws_connect("http://127.0.0.1:1/", &bad_ws) == VEILED_ERR_UNSUPPORTED);
+    assert(bad_ws == NULL);
+    assert(veiled_strerror(VEILED_ERR_UNSUPPORTED) != NULL);
+
+    mock_ws_server_t srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv.listen_fd >= 0);
+
+    int opt = 1;
+    setsockopt(srv.listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+
+    assert(bind(srv.listen_fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv.listen_fd, 4) == 0);
+
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv.listen_fd, (struct sockaddr *)&addr, &alen) == 0);
+    srv.port = ntohs(addr.sin_port);
+
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_ws_server_thread, &srv) == 0);
+
+    char ws_url[128];
+    snprintf(
+        ws_url,
+        sizeof(ws_url),
+        "ws://127.0.0.1:%u/?v=10&encoding=json&compress=zlib-stream",
+        (unsigned int)srv.port
+    );
+
+    veiled_ws_t *ws = NULL;
+    assert(veiled_ws_connect(ws_url, &ws) == VEILED_OK);
+    assert(ws != NULL);
+
+    veiled_zlib_inflater_t *inflater = veiled_zlib_inflater_create();
+    assert(inflater != NULL);
+
+    veiled_ws_opcode_t op = VEILED_WS_OP_CONTINUATION;
+    uint8_t *payload = NULL;
+    size_t plen = 0;
+    char *json = NULL;
+    size_t jlen = 0;
+
+    assert(veiled_ws_recv(ws, &op, &payload, &plen) == VEILED_OK);
+    assert(op == VEILED_WS_OP_BINARY);
+    assert(veiled_zlib_inflater_push(inflater, payload, plen, &json, &jlen) == VEILED_OK);
+    assert(json != NULL && strstr(json, "\"op\":10") != NULL);
+    veiled_free(payload);
+    veiled_free(json);
+
+    char *identify = veiled_gateway_build_identify("live_c_token", 513ULL, "linux", "veiled-c", "ci");
+    assert(identify != NULL);
+    assert(veiled_ws_send_text(ws, identify, strlen(identify)) == VEILED_OK);
+    veiled_free(identify);
+
+    assert(veiled_ws_recv(ws, &op, &payload, &plen) == VEILED_OK);
+    assert(op == VEILED_WS_OP_BINARY);
+    assert(veiled_zlib_inflater_push(inflater, payload, plen, &json, &jlen) == VEILED_OK);
+    assert(json != NULL && strstr(json, "sess-live-c") != NULL);
+    veiled_free(payload);
+    veiled_free(json);
+
+    char *hb = veiled_gateway_build_heartbeat(1);
+    assert(hb != NULL);
+    assert(veiled_ws_send_text(ws, hb, strlen(hb)) == VEILED_OK);
+    veiled_free(hb);
+
+    assert(veiled_ws_recv(ws, &op, &payload, &plen) == VEILED_OK);
+    assert(op == VEILED_WS_OP_BINARY);
+    assert(veiled_zlib_inflater_push(inflater, payload, plen, &json, &jlen) == VEILED_OK);
+    assert(json != NULL && strstr(json, "\"op\":11") != NULL);
+    veiled_free(payload);
+    veiled_free(json);
+
+    veiled_ws_close(ws);
+    veiled_zlib_inflater_destroy(inflater);
+
+    pthread_join(th, NULL);
+    close(srv.listen_fd);
+
+    assert(srv.saw_identify);
+    assert(srv.saw_heartbeat);
+    assert(srv.saw_close);
+
+    printf("[PASS] test_gateway_live_ws_loopback\n");
+}
+
 int main(void) {
     assert(veiled_global_init() == VEILED_OK);
 
@@ -511,6 +809,7 @@ int main(void) {
     test_gateway_zlib_stream_and_builders();
     test_concord_compat();
     test_rest_loopback_and_429_retry();
+    test_gateway_live_ws_loopback();
 
     veiled_global_cleanup();
     printf("All veiled-c tests passed!\n");

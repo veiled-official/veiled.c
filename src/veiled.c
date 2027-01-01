@@ -320,6 +320,8 @@ const char *veiled_strerror(veiled_error_t err) {
             return "Cryptographic error";
         case VEILED_ERR_BUFFER_TOO_SMALL:
             return "Output buffer too small";
+        case VEILED_ERR_UNSUPPORTED:
+            return "Unsupported protocol or operation";
         default:
             return "Unknown error";
     }

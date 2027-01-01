@@ -7,6 +7,6 @@ Name: veiled
 Description: @PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
 URL: https://veiled.lol
-Requires.private: libcurl, zlib, libcrypto
+Requires.private: libcurl, zlib, libssl, libcrypto
 Libs: -L${libdir} -lveiled
 Cflags: -I${includedir}

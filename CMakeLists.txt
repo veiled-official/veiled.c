@@ -24,6 +24,7 @@ find_package(Threads REQUIRED)
 add_library(veiled
     src/veiled.c
     src/gateway.c
+    src/ws.c
     src/ed25519.c
     src/compat_concord.c
 )
@@ -46,6 +47,7 @@ target_link_libraries(veiled
     PRIVATE
         CURL::libcurl
         ZLIB::ZLIB
+        OpenSSL::SSL
         OpenSSL::Crypto
 )
 
