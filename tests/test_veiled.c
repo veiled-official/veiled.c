@@ -6,6 +6,7 @@
 #include "veiled/veiled.h"
 
 #include <arpa/inet.h>
+#undef NDEBUG
 #include <assert.h>
 #include <netinet/in.h>
 #include <openssl/evp.h>
