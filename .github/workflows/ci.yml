@@ -58,3 +58,16 @@ jobs:
           cmake -S /tmp/veiled-c-consumer -B /tmp/veiled-c-consumer/build -DCMAKE_PREFIX_PATH=/tmp/veiled-relocated
           cmake --build /tmp/veiled-c-consumer/build -j
           /tmp/veiled-c-consumer/build/consumer
+
+      - name: Release archive dry-run
+        run: |
+          rm -rf dist
+          cmake --install build-release --prefix "${PWD}/dist/veiled-dryrun"
+          ARCHIVE="veiled-c-dryrun-linux-x86_64.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C dist "veiled-dryrun"
+          (cd dist && sha256sum "${ARCHIVE}" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          CONTENTS="$(tar -tzf "dist/${ARCHIVE}")"
+          printf '%s\n' "$CONTENTS" | grep -qx "veiled-dryrun/share/licenses/veiled/LICENSE"
+          printf '%s\n' "$CONTENTS" | grep -qx "veiled-dryrun/lib/cmake/veiled/veiledConfig.cmake"
+          printf '%s\n' "$CONTENTS" | grep -qx "veiled-dryrun/lib/pkgconfig/veiled.pc"
+          ! printf '%s\n' "$CONTENTS" | grep -q "${ARCHIVE}"
