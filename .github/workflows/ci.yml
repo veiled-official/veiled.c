@@ -29,7 +29,32 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure
 
-      - name: Test install & pkg-config
+      - name: Test Release install, pkg-config, and downstream find_package(veiled)
         run: |
-          cmake --install build --prefix /tmp/veiled-install
-          PKG_CONFIG_PATH=/tmp/veiled-install/lib/pkgconfig pkg-config --modversion veiled
+          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DVEILED_WARNINGS_AS_ERRORS=ON
+          cmake --build build-release -j
+          cmake --install build-release --prefix /tmp/veiled-install
+          test -f /tmp/veiled-install/lib/cmake/veiled/veiledConfig.cmake
+          test -f /tmp/veiled-install/lib/cmake/veiled/veiledConfigVersion.cmake
+          test -f /tmp/veiled-install/lib/cmake/veiled/veiledTargets.cmake
+          test -f /tmp/veiled-install/share/licenses/veiled/LICENSE
+          mv /tmp/veiled-install /tmp/veiled-relocated
+          PKG_CONFIG_PATH=/tmp/veiled-relocated/lib/pkgconfig pkg-config --modversion veiled
+          test "$(realpath "$(PKG_CONFIG_PATH=/tmp/veiled-relocated/lib/pkgconfig pkg-config --variable=prefix veiled)")" = "/tmp/veiled-relocated"
+          mkdir -p /tmp/veiled-c-consumer
+          cat <<'EOF' > /tmp/veiled-c-consumer/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.16)
+          project(veiled_c_consumer LANGUAGES C)
+          find_package(veiled REQUIRED)
+          add_executable(consumer main.c)
+          target_link_libraries(consumer PRIVATE veiled::veiled)
+          EOF
+          cat <<'EOF' > /tmp/veiled-c-consumer/main.c
+          #include "veiled/veiled.h"
+          int main(void) {
+              return veiled_global_init() == VEILED_OK ? (veiled_global_cleanup(), 0) : 1;
+          }
+          EOF
+          cmake -S /tmp/veiled-c-consumer -B /tmp/veiled-c-consumer/build -DCMAKE_PREFIX_PATH=/tmp/veiled-relocated
+          cmake --build /tmp/veiled-c-consumer/build -j
+          /tmp/veiled-c-consumer/build/consumer

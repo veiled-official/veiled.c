@@ -19,10 +19,12 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Install with `pkg-config` support:
+Install with `pkg-config` and CMake `find_package(veiled)` support (use `-DCMAKE_BUILD_TYPE=Release` without `-DVEILED_ENABLE_SANITIZERS=ON` when installing so downstream consumers do not need to link sanitizer runtimes):
 
 ```bash
-cmake --install build --prefix /usr/local
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j
+cmake --install build-release --prefix /usr/local
 pkg-config --cflags --libs veiled
 ```
 

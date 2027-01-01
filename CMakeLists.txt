@@ -8,6 +8,7 @@ project(
 )
 
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 include(CTest)
 
 option(VEILED_BUILD_EXAMPLES "Build veiled-c example executables" ON)
@@ -113,4 +114,32 @@ install(DIRECTORY include/veiled
 
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/veiled.pc
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)
+
+install(EXPORT veiledTargets
+    FILE veiledTargets.cmake
+    NAMESPACE veiled::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/veiledConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfigVersion.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+
+install(FILES LICENSE
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/veiled
 )
