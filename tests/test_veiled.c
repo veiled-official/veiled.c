@@ -245,6 +245,26 @@ static void test_concord_compat(void) {
                "https://discord.com/api/v10/users/@me", tiny, sizeof(tiny)
            ) == VEILED_ERR_BUFFER_TOO_SMALL);
 
+    assert(veiled_concord_rewrite_url_with_bases(
+               "https://discord.com/api/v9/users/@me",
+               "http://127.0.0.1:4915/api/v10/",
+               "ws://127.0.0.1:4915",
+               "http://127.0.0.1:4915/cdn",
+               buf,
+               sizeof(buf)
+           ) == VEILED_OK);
+    assert(strcmp(buf, "http://127.0.0.1:4915/api/v10/users/@me") == 0);
+
+    assert(veiled_concord_rewrite_url_with_bases(
+               "wss://gateway.discord.gg/?v=10&encoding=json",
+               NULL,
+               "ws://127.0.0.1:4915/",
+               NULL,
+               buf,
+               sizeof(buf)
+           ) == VEILED_OK);
+    assert(strcmp(buf, "ws://127.0.0.1:4915/?v=10&encoding=json") == 0);
+
     printf("[PASS] test_concord_compat\n");
 }
 
